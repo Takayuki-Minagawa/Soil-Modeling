@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ja" data-theme="auto">
+<html lang="ja" data-theme="auto" data-color-mode="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -11,6 +11,30 @@
       content="液状化解析用の一次元地盤モデルを整理し、地下水位分割、N値割当、候補層抽出、JSON/CSV出力まで行う静的Webアプリ"
     />
     <link id="appFavicon" rel="icon" href="./favicon-light.svg" type="image/svg+xml" />
+    <script>
+      (function() {
+        var defaultTheme = "auto";
+        var defaultColorMode = "light";
+        try {
+          var stored = window.localStorage.getItem("liquefaction-model-studio-preferences-v2");
+          var theme = defaultTheme;
+          if (stored) {
+            var parsed = JSON.parse(stored);
+            if (parsed && (parsed.theme === "light" || parsed.theme === "dark" || parsed.theme === "auto")) {
+              theme = parsed.theme;
+            }
+          }
+          var effective = theme === "auto"
+            ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+            : theme;
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.dataset.colorMode = effective;
+        } catch (error) {
+          document.documentElement.dataset.theme = defaultTheme;
+          document.documentElement.dataset.colorMode = defaultColorMode;
+        }
+      })();
+    </script>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>

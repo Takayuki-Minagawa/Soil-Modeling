@@ -124,6 +124,7 @@ const TRANSLATIONS = {
       downloadCsv: "CSVを保存",
       copyPrompt: "AIプロンプトをコピー",
       copied: "コピー済み",
+      copyFailed: "コピー失敗",
       print: "レポート印刷",
       delete: "削除",
     },
@@ -222,14 +223,30 @@ const TRANSLATIONS = {
       reportCandidateHeading: "5. 液状化判定候補層",
       reportMissingHeading: "6. 不足データ",
       reportWarningHeading: "7. 注意事項",
+      reportMaxDepthLabel: "最大解析深度",
+      reportNotEntered: "未入力",
+      reportEarthquakeLabel: "地震動条件",
+      reportWaterSentence1:
+        "地下水位はGL-{depth}mであり、GL-{depth}m以深を飽和層として扱った。",
+      reportWaterSentence2:
+        "地下水位が層内に位置する層については、解析上、層を分割した。",
       reportEarthquakeReady: "入力あり",
       reportEarthquakeMissing: "不足",
       reportNoCandidate: "候補層は抽出されませんでした。",
       reportNoMissing:
         "主入力不足なし。ただし正式FL計算モジュールは未実装です。",
+      sectionStepLayerModel: "地層構成モデル",
+      sectionStepSaturationSplit: "地下水位による飽和・不飽和区分",
+      sectionStepNAssignment: "N値の層別整理",
+      sectionStepCandidateExtraction: "液状化判定候補層の抽出",
       aiChecked: "入力データを確認しました。",
       aiAvailable: "以下のモデル作成が可能です。",
       aiPromptTitle: "あなたは地盤工学・液状化解析モデル作成を支援するAIです。",
+      aiPromptIntro:
+        "以下の層構成モデルを前提に、液状化解析用モデルの説明と不足データ整理を行ってください。",
+      aiPromptMissingLabel: "不足項目",
+      aiPromptMainInputsAvailable: "主要入力は揃っています。",
+      aiPromptAssumptionLabel: "仮定",
       aiPromptNoAssumption: "仮定: なし",
       aiPromptSafe: "安全・非液状化を断定せず、技術者確認事項を明示してください。",
       aiMissingLine: "ただし、正式なFL判定には以下が不足しています。",
@@ -248,6 +265,8 @@ const TRANSLATIONS = {
         "正式な設計・判定には、採用基準、土質試験結果、地下水位設定、地震動条件、技術者確認が必要です。",
       precheckLine5: "5. JSON / CSV 出力",
       precheckFixErrors: "入力エラーがあるため、以下を修正してください。",
+      copyPromptFailed:
+        "クリップボードへのコピーに失敗しました。ブラウザの権限または実行環境を確認してください。",
     },
     errors: {
       groundwaterRequired: "地下水位は数値で入力してください。",
@@ -273,6 +292,8 @@ const TRANSLATIONS = {
         "N値入力 {row} 行目: N値 {value} は50超のため換算値や特殊値の確認が必要です。",
       groundwaterAbove:
         "地下水位が0未満です。自噴または地表面上水位の扱いを技術者確認してください。",
+      groundwaterAtSurface:
+        "地下水位がGL=0mです。地表面水位として扱う設定内容を確認してください。",
       groundwaterTooDeep:
         "地下水位が最深度より深いため、全層を不飽和扱いにする前に入力条件を確認してください。",
       insufficientLayerDepth:
@@ -460,6 +481,7 @@ const TRANSLATIONS = {
       downloadCsv: "Save CSV",
       copyPrompt: "Copy AI Prompt",
       copied: "Copied",
+      copyFailed: "Copy failed",
       print: "Print Report",
       delete: "Delete",
     },
@@ -558,15 +580,30 @@ const TRANSLATIONS = {
       reportCandidateHeading: "5. Liquefaction Screening Candidate Layers",
       reportMissingHeading: "6. Missing Data",
       reportWarningHeading: "7. Notes and Warnings",
+      reportMaxDepthLabel: "Maximum analysis depth",
+      reportNotEntered: "Not entered",
+      reportEarthquakeLabel: "Earthquake loading",
+      reportWaterSentence1:
+        "Groundwater level was set at GL-{depth}m, and the zone below that depth was treated as saturated.",
+      reportWaterSentence2: "Any layer intersected by groundwater was split for analysis.",
       reportEarthquakeReady: "Provided",
       reportEarthquakeMissing: "Missing",
       reportNoCandidate: "No candidate layers were extracted.",
       reportNoMissing:
         "No major missing inputs. Formal FL calculation logic is still outside the current initial version.",
+      sectionStepLayerModel: "Layered ground model",
+      sectionStepSaturationSplit: "Saturation split by groundwater level",
+      sectionStepNAssignment: "Layer-wise N-value organization",
+      sectionStepCandidateExtraction: "Liquefaction candidate extraction",
       aiChecked: "The input data has been checked.",
       aiAvailable: "The following model preparation steps can be performed.",
       aiPromptTitle:
         "You are an AI assistant for geotechnical liquefaction model preparation.",
+      aiPromptIntro:
+        "Using the following layer model, explain the liquefaction analysis model and identify missing data.",
+      aiPromptMissingLabel: "Missing items",
+      aiPromptMainInputsAvailable: "main inputs are available.",
+      aiPromptAssumptionLabel: "Assumption",
       aiPromptNoAssumption: "Assumption: none",
       aiPromptSafe:
         "Do not declare the ground safe or non-liquefiable. Explicitly state engineer review items.",
@@ -587,6 +624,8 @@ const TRANSLATIONS = {
         "Formal design and evaluation still require the adopted standard, soil test results, groundwater setting, earthquake conditions, and engineer review.",
       precheckLine5: "5. JSON / CSV export",
       precheckFixErrors: "Input errors were found. Please correct the following items.",
+      copyPromptFailed:
+        "Copying to the clipboard failed. Check browser permissions or the runtime environment.",
     },
     errors: {
       groundwaterRequired: "Groundwater level must be entered as a number.",
@@ -609,6 +648,8 @@ const TRANSLATIONS = {
         "N-value row {row}: N-value {value} exceeds 50. Confirm conversion or refusal handling.",
       groundwaterAbove:
         "Groundwater level is above GL 0. Confirm whether this should be treated as artesian or above-ground water level.",
+      groundwaterAtSurface:
+        "Groundwater level is exactly GL=0m. Confirm that surface water level is the intended setting.",
       groundwaterTooDeep:
         "Groundwater level is deeper than the final layer depth. Confirm before treating all layers as unsaturated.",
       insufficientLayerDepth:
@@ -844,6 +885,7 @@ function persistPreferences() {
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   const effectiveTheme = getEffectiveTheme(theme);
+  document.documentElement.dataset.colorMode = effectiveTheme;
   dom.favicon.href = effectiveTheme === "dark" ? "./favicon-dark.svg" : "./favicon-light.svg";
   dom.metaThemeColor.setAttribute("content", effectiveTheme === "dark" ? "#111823" : "#efe5d7");
 }
@@ -1147,7 +1189,11 @@ function validateInput(data) {
       errors.push(t("errors.nRequired", { row }));
     } else if (n < 0) {
       errors.push(t("errors.nNegative", { row }));
-    } else if (n > 50) {
+    } else if (
+      n > 50 &&
+      entry.special !== "over_50" &&
+      entry.special !== "penetration_refusal"
+    ) {
       warnings.push(t("warnings.nOver50", { row, value: n }));
     }
   });
@@ -1163,6 +1209,9 @@ function validateInput(data) {
 
   if (Number.isFinite(data.project.groundwaterLevel) && data.project.groundwaterLevel < 0) {
     warnings.push(t("warnings.groundwaterAbove"));
+  }
+  if (Number.isFinite(data.project.groundwaterLevel) && data.project.groundwaterLevel === 0) {
+    warnings.push(t("warnings.groundwaterAtSurface"));
   }
   if (Number.isFinite(data.project.groundwaterLevel) && data.project.groundwaterLevel > totalThickness) {
     warnings.push(t("warnings.groundwaterTooDeep"));
@@ -1615,10 +1664,10 @@ function buildReportText(project, maxDepth, layers, missingItems, warnings) {
     "",
     t("messages.reportInputHeading"),
     `- ${t("fields.groundwaterLevel")}: GL-${project.groundwater_level_m}m`,
-    `- ${state.language === "ja" ? "最大解析深度" : "Maximum analysis depth"}: GL-${maxDepth}m`,
-    `- ${t("fields.boreholeId")}: ${project.borehole_id || (state.language === "ja" ? "未入力" : "Not entered")}`,
+    `- ${t("messages.reportMaxDepthLabel")}: GL-${maxDepth}m`,
+    `- ${t("fields.boreholeId")}: ${project.borehole_id || t("messages.reportNotEntered")}`,
     `- ${t("fields.calculationMethod")}: ${project.calculation_method}`,
-    `- ${state.language === "ja" ? "地震動条件" : "Earthquake loading"}: ${
+    `- ${t("messages.reportEarthquakeLabel")}: ${
       isEarthquakeCaseReady(project) ? t("messages.reportEarthquakeReady") : t("messages.reportEarthquakeMissing")
     }`,
     "",
@@ -1639,12 +1688,8 @@ function buildReportText(project, maxDepth, layers, missingItems, warnings) {
     ),
     "",
     t("messages.reportWaterHeading"),
-    state.language === "ja"
-      ? `地下水位はGL-${project.groundwater_level_m}mであり、GL-${project.groundwater_level_m}m以深を飽和層として扱った。`
-      : `Groundwater level was set at GL-${project.groundwater_level_m}m, and the zone below that depth was treated as saturated.`,
-    state.language === "ja"
-      ? "地下水位が層内に位置する層については、解析上、層を分割した。"
-      : "Any layer intersected by groundwater was split for analysis.",
+    t("messages.reportWaterSentence1", { depth: project.groundwater_level_m }),
+    t("messages.reportWaterSentence2"),
     "",
     t("messages.reportCandidateHeading"),
     ...(candidates.length > 0
@@ -1670,11 +1715,7 @@ function buildAiPrompt(project, layers, missingItems, assumptionNote) {
   lines.push(`${t("fields.projectName")}: ${project.project_name || "-"}`);
   lines.push(`${t("fields.groundwaterLevel")}: GL-${project.groundwater_level_m}m`);
   lines.push(`${t("fields.calculationMethod")}: ${project.calculation_method}`);
-  lines.push(
-    state.language === "ja"
-      ? "以下の層構成モデルを前提に、液状化解析用モデルの説明と不足データ整理を行ってください。"
-      : "Using the following layer model, explain the liquefaction analysis model and identify missing data."
-  );
+  lines.push(t("messages.aiPromptIntro"));
   layers.forEach((layer) => {
     lines.push(
       `${layer.layer_id}: ${layer.top_depth_m}-${layer.bottom_depth_m}m, ${t("table.soilName")}=${
@@ -1686,14 +1727,12 @@ function buildAiPrompt(project, layers, missingItems, assumptionNote) {
   });
   lines.push(
     missingItems.length > 0
-      ? `${state.language === "ja" ? "不足項目" : "Missing items"}: ${formatMissingItems(missingItems)}`
-      : state.language === "ja"
-        ? "不足項目: 主要入力は揃っています。"
-        : "Missing items: main inputs are available."
+      ? `${t("messages.aiPromptMissingLabel")}: ${formatMissingItems(missingItems)}`
+      : `${t("messages.aiPromptMissingLabel")}: ${t("messages.aiPromptMainInputsAvailable")}`
   );
   lines.push(
     assumptionNote
-      ? `${state.language === "ja" ? "仮定" : "Assumption"}: ${assumptionNote}`
+      ? `${t("messages.aiPromptAssumptionLabel")}: ${assumptionNote}`
       : t("messages.aiPromptNoAssumption")
   );
   lines.push(t("messages.aiPromptSafe"));
@@ -2048,130 +2087,172 @@ function getSampleData() {
   if (state.language === "en") {
     return {
       projectName: "liquefaction_model_project",
-      siteName: "Coastal reclaimed site sample",
+      siteName: "Coastal reclaimed ground sample",
       boreholeId: "BH-1",
-      groundElevation: "",
-      projectNote: "Sample for candidate-layer extraction",
-      groundwaterLevel: 3,
-      waterLevelBasis: "existing borehole record",
-      observationDate: "",
-      seasonalConsideration: "unchecked",
-      calculationMethod: "PreliminaryScreeningOnly",
+      groundElevation: 12.35,
+      projectNote:
+        "Illustrative sample with practical values for preliminary liquefaction model preparation.",
+      groundwaterLevel: 2.3,
+      waterLevelBasis: "borehole water level observed in spring season",
+      observationDate: "2026-03-18",
+      seasonalConsideration: "considered",
+      calculationMethod: "RoadBridge_2017",
       nThreshold: 20,
-      designHorizontalCoefficient: "",
-      maxAcceleration: "",
-      magnitude: "",
-      regionalFactor: "",
-      groundType: "",
-      assumptionNote: "",
+      designHorizontalCoefficient: 0.2,
+      maxAcceleration: 250,
+      magnitude: 7.3,
+      regionalFactor: 1.0,
+      groundType: "Type II ground",
+      assumptionNote:
+        "Layer boundaries are interpreted from a representative boring log for demonstration purposes.",
       layers: [
         {
           layer_id: "L1",
           soil_name: "fill",
-          thickness: 1.5,
+          thickness: 1.2,
           unit_weight: 18.0,
-          fc: "",
-          ip: "",
-          d50: "",
-          d10: "",
+          fc: 32,
+          ip: 16,
+          d50: 0.16,
+          d10: 0.02,
           geological_age: "artificial",
-          note: "surface fill",
+          note: "surface fill with fines",
         },
         {
           layer_id: "L2",
-          soil_name: "sand",
-          thickness: 4.0,
-          unit_weight: 18.5,
-          fc: "",
-          ip: "",
-          d50: "",
-          d10: "",
+          soil_name: "silty sand",
+          thickness: 3.8,
+          unit_weight: 18.6,
+          fc: 18,
+          ip: 8,
+          d50: 0.22,
+          d10: 0.06,
           geological_age: "alluvial",
-          note: "expected split at groundwater",
+          note: "expected to be split by groundwater level",
         },
         {
           layer_id: "L3",
-          soil_name: "clay",
+          soil_name: "sand",
           thickness: 4.5,
-          unit_weight: 17.0,
-          fc: "",
-          ip: "",
-          d50: "",
-          d10: "",
+          unit_weight: 18.9,
+          fc: 8,
+          ip: 4,
+          d50: 0.34,
+          d10: 0.11,
           geological_age: "alluvial",
-          note: "confirm plasticity",
+          note: "main liquefaction screening layer",
+        },
+        {
+          layer_id: "L4",
+          soil_name: "gravelly sand",
+          thickness: 5.0,
+          unit_weight: 20.5,
+          fc: 4,
+          ip: 2,
+          d50: 5.0,
+          d10: 0.6,
+          geological_age: "Pleistocene",
+          note: "dense bearing stratum treated as engineering bedrock equivalent",
         },
       ],
       nValues: [
-        { depth: 1.0, n: 5, special: "", note: "" },
-        { depth: 2.0, n: 8, special: "", note: "" },
-        { depth: 4.0, n: 8, special: "", note: "" },
-        { depth: 7.0, n: 3, special: "", note: "" },
+        { depth: 1.0, n: 4, special: "", note: "fill layer" },
+        { depth: 2.0, n: 7, special: "", note: "near groundwater level" },
+        { depth: 4.0, n: 10, special: "", note: "silty sand" },
+        { depth: 7.0, n: 14, special: "", note: "sand layer" },
+        { depth: 9.5, n: 18, special: "", note: "sand layer" },
+        {
+          depth: 13.5,
+          n: 60,
+          special: "over_50",
+          note: "engineering bedrock equivalent, N-value over 50",
+        },
       ],
     };
   }
 
   return {
     projectName: "liquefaction_model_project",
-    siteName: "臨海埋立地サンプル",
+    siteName: "臨海埋立地の地盤モデルサンプル",
     boreholeId: "BH-1",
-    groundElevation: "",
-    projectNote: "液状化判定候補層抽出までを確認するサンプル",
-    groundwaterLevel: 3,
-    waterLevelBasis: "既往ボーリング記録",
-    observationDate: "",
-    seasonalConsideration: "unchecked",
-    calculationMethod: "PreliminaryScreeningOnly",
+    groundElevation: 12.35,
+    projectNote:
+      "液状化解析用モデル作成のサンプル。任意項目も含めて実務上妥当な値を入力しています。",
+    groundwaterLevel: 2.3,
+    waterLevelBasis: "春季観測時の孔内水位",
+    observationDate: "2026-03-18",
+    seasonalConsideration: "considered",
+    calculationMethod: "RoadBridge_2017",
     nThreshold: 20,
-    designHorizontalCoefficient: "",
-    maxAcceleration: "",
-    magnitude: "",
-    regionalFactor: "",
-    groundType: "",
-    assumptionNote: "",
+    designHorizontalCoefficient: 0.2,
+    maxAcceleration: 250,
+    magnitude: 7.3,
+    regionalFactor: 1.0,
+    groundType: "第二種地盤",
+    assumptionNote:
+      "層境界は代表ボーリング柱状図の読取り値をもとに整理したサンプル入力です。",
     layers: [
       {
         layer_id: "L1",
         soil_name: "埋土",
-        thickness: 1.5,
+        thickness: 1.2,
         unit_weight: 18.0,
-        fc: "",
-        ip: "",
-        d50: "",
-        d10: "",
+        fc: 32,
+        ip: 16,
+        d50: 0.16,
+        d10: 0.02,
         geological_age: "人工",
-        note: "表層造成土",
+        note: "細粒分を含む表層造成土",
       },
       {
         layer_id: "L2",
-        soil_name: "砂",
-        thickness: 4.0,
-        unit_weight: 18.5,
-        fc: "",
-        ip: "",
-        d50: "",
-        d10: "",
+        soil_name: "シルト質砂",
+        thickness: 3.8,
+        unit_weight: 18.6,
+        fc: 18,
+        ip: 8,
+        d50: 0.22,
+        d10: 0.06,
         geological_age: "沖積",
-        note: "水位で分割見込み",
+        note: "地下水位で分割される想定層",
       },
       {
         layer_id: "L3",
-        soil_name: "粘土",
+        soil_name: "砂",
         thickness: 4.5,
-        unit_weight: 17.0,
-        fc: "",
-        ip: "",
-        d50: "",
-        d10: "",
+        unit_weight: 18.9,
+        fc: 8,
+        ip: 4,
+        d50: 0.34,
+        d10: 0.11,
         geological_age: "沖積",
-        note: "塑性確認",
+        note: "主要な液状化判定候補層",
+      },
+      {
+        layer_id: "L4",
+        soil_name: "砂礫",
+        thickness: 5.0,
+        unit_weight: 20.5,
+        fc: 4,
+        ip: 2,
+        d50: 5.0,
+        d10: 0.6,
+        geological_age: "洪積",
+        note: "高密度層。工学的基盤相当として扱う想定",
       },
     ],
     nValues: [
-      { depth: 1.0, n: 5, special: "", note: "" },
-      { depth: 2.0, n: 8, special: "", note: "" },
-      { depth: 4.0, n: 8, special: "", note: "" },
-      { depth: 7.0, n: 3, special: "", note: "" },
+      { depth: 1.0, n: 4, special: "", note: "埋土層" },
+      { depth: 2.0, n: 7, special: "", note: "地下水位付近" },
+      { depth: 4.0, n: 10, special: "", note: "シルト質砂層" },
+      { depth: 7.0, n: 14, special: "", note: "砂層" },
+      { depth: 9.5, n: 18, special: "", note: "砂層下部" },
+      {
+        depth: 13.5,
+        n: 60,
+        special: "over_50",
+        note: "工学的基盤相当として50超を設定",
+      },
     ],
   };
 }
@@ -2202,11 +2283,21 @@ async function copyPrompt() {
   if (!state.latestResult) {
     return;
   }
-  await navigator.clipboard.writeText(state.latestResult.aiPrompt);
-  dom.copyPromptButton.textContent = t("buttons.copied");
-  window.setTimeout(() => {
-    dom.copyPromptButton.textContent = t("buttons.copyPrompt");
-  }, 1600);
+  try {
+    if (!navigator.clipboard?.writeText) {
+      throw new Error("Clipboard API unavailable");
+    }
+    await navigator.clipboard.writeText(state.latestResult.aiPrompt);
+    dom.copyPromptButton.textContent = t("buttons.copied");
+  } catch (error) {
+    console.error("Failed to copy AI prompt", error);
+    dom.copyPromptButton.textContent = t("buttons.copyFailed");
+    window.alert(t("messages.copyPromptFailed"));
+  } finally {
+    window.setTimeout(() => {
+      dom.copyPromptButton.textContent = t("buttons.copyPrompt");
+    }, 1600);
+  }
 }
 
 function setOutputButtons(enabled) {
@@ -2227,6 +2318,10 @@ function toCsv(layers) {
     "soil_classification",
     "soil_classification_label",
     "unit_weight_kn_m3",
+    "fc",
+    "ip",
+    "d50",
+    "d10",
     "representative_n",
     "average_n",
     "min_n",
@@ -2252,6 +2347,10 @@ function toCsv(layers) {
     layer.soil_classification,
     layer.soil_classification_label,
     layer.unit_weight_kn_m3,
+    layer.fc,
+    layer.ip,
+    layer.d50,
+    layer.d10,
     layer.representative_n,
     layer.average_n,
     layer.min_n,
@@ -2284,10 +2383,10 @@ function downloadFile(filename, content, mimeType) {
 
 function sectionStep(kind) {
   const steps = {
-    layerModel: state.language === "ja" ? "地層構成モデル" : "Layered ground model",
-    saturationSplit: state.language === "ja" ? "地下水位による飽和・不飽和区分" : "Saturation split by groundwater level",
-    nAssignment: state.language === "ja" ? "N値の層別整理" : "Layer-wise N-value organization",
-    candidateExtraction: state.language === "ja" ? "液状化判定候補層の抽出" : "Liquefaction candidate extraction",
+    layerModel: t("messages.sectionStepLayerModel"),
+    saturationSplit: t("messages.sectionStepSaturationSplit"),
+    nAssignment: t("messages.sectionStepNAssignment"),
+    candidateExtraction: t("messages.sectionStepCandidateExtraction"),
   };
   return steps[kind];
 }
