@@ -31,7 +31,7 @@ import {
 const systemThemeMedia = window.matchMedia("(prefers-color-scheme: dark)");
 
 const dom = {};
-  language: "ja",
+const state = {
   theme: "auto",
   latestResult: null,
   hasRunAnalysis: false,
