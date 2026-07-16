@@ -2,6 +2,7 @@ import {
   DRAFT_KEY,
   PREF_KEY,
   DEFAULT_N_THRESHOLD,
+  N_VALUE_SPECIAL_I18N_KEYS,
   SOIL_COLORS,
 } from "./js/constants.js";
 import {
@@ -25,17 +26,70 @@ import {
   parseNumber,
   escapeHtml,
   formatMaybeNumber,
+  formatModelDepth,
   debounce,
+  buildAxisTicks,
 } from "./js/utils.js";
+import {
+  MAX_DRAFT_ROWS,
+  MAX_DRAFT_VALUE_LENGTH,
+  isPlainObject,
+  readJsonStorage,
+  readJsonStorageResult,
+  writeJsonStorage,
+  removeStorageItem,
+  isValidDraftStorage,
+} from "./js/storage.js";
+import { decideDraftRestore, decideDraftReplacement } from "./js/draft-state.js";
 
 const systemThemeMedia = window.matchMedia("(prefers-color-scheme: dark)");
-
+const storageProvider = () => window.localStorage;
+const VALID_THEMES = new Set(["auto", "light", "dark"]);
+const PLAIN_FIELD_IDS = [
+  "projectName",
+  "siteName",
+  "boreholeId",
+  "groundElevation",
+  "projectNote",
+  "groundwaterLevel",
+  "waterLevelBasis",
+  "observationDate",
+  "seasonalConsideration",
+  "calculationMethod",
+  "nThreshold",
+  "designHorizontalCoefficient",
+  "maxAcceleration",
+  "magnitude",
+  "regionalFactor",
+  "groundType",
+  "assumptionNote",
+];
+const LAYER_FIELD_KEYS = [
+  "layer_id",
+  "soil_name",
+  "thickness",
+  "unit_weight",
+  "fc",
+  "ip",
+  "d50",
+  "d10",
+  "geological_age",
+  "note",
+];
+const N_VALUE_FIELD_KEYS = ["depth", "n", "special", "note"];
 const dom = {};
 const state = {
   theme: "auto",
   latestResult: null,
   hasRunAnalysis: false,
+  resultsAreStale: false,
+  inputRevision: 0,
+  analysisRevision: null,
+  appStatus: null,
+  draftRestoreBlocked: false,
+  draftBlockStatusKey: null,
 };
+const persistDraftDebounced = debounce(() => persistDraft(), 120);
 
 document.addEventListener("DOMContentLoaded", () => {
   bindDom();
@@ -59,6 +113,9 @@ function bindDom() {
   dom.layerRowTemplate = document.querySelector("#layerRowTemplate");
   dom.nValueRowTemplate = document.querySelector("#nValueRowTemplate");
   dom.precheckSummary = document.querySelector("#precheckSummary");
+  dom.precheckSummary.tabIndex = -1;
+  dom.appStatus = document.querySelector("#appStatus");
+  dom.replaceDraftButton = document.querySelector("#replaceDraftButton");
   dom.warningList = document.querySelector("#warningList");
   dom.stratigraphyChart = document.querySelector("#stratigraphyChart");
   dom.nValueChart = document.querySelector("#nValueChart");
@@ -80,13 +137,21 @@ function bindDom() {
   dom.favicon = document.querySelector("#appFavicon");
   dom.metaDescription = document.querySelector('meta[name="description"]');
   dom.metaThemeColor = document.querySelector('meta[name="theme-color"]');
+  applyDraftValueLimits(document);
+  applyDraftValueLimits(dom.layerRowTemplate.content);
+  applyDraftValueLimits(dom.nValueRowTemplate.content);
 }
 
 function attachEvents() {
-  dom.addLayerButton.addEventListener("click", () => addLayerRow());
-  dom.addNValueButton.addEventListener("click", () => addNValueRow());
+  dom.addLayerButton.addEventListener("click", () =>
+    addLayerRow({}, { invalidate: true, focus: true })
+  );
+  dom.addNValueButton.addEventListener("click", () =>
+    addNValueRow({}, { invalidate: true, focus: true })
+  );
   dom.loadSampleButton.addEventListener("click", () => loadSampleData());
   dom.clearButton.addEventListener("click", clearAllInputs);
+  dom.replaceDraftButton.addEventListener("click", replaceBlockedDraft);
   dom.analyzeButton.addEventListener("click", runAnalysis);
   dom.languageSwitcher.addEventListener("change", handleLanguageChange);
   dom.themeSwitcher.addEventListener("change", handleThemeChange);
@@ -95,23 +160,114 @@ function attachEvents() {
   dom.copyPromptButton.addEventListener("click", copyPrompt);
   dom.printButton.addEventListener("click", () => window.print());
   document.body.addEventListener("click", handleRowRemoval);
-  document.body.addEventListener("input", debounce(() => persistDraft(), 120));
-  document.body.addEventListener("change", debounce(() => persistDraft(), 120));
+  document.body.addEventListener("beforeinput", handleDraftBeforeInput);
+  document.body.addEventListener("paste", handleDraftPaste);
+  document.body.addEventListener("input", handleDraftMutation);
+  document.body.addEventListener("change", handleDraftMutation);
   systemThemeMedia.addEventListener("change", () => {
     if (state.theme === "auto") {
       applyTheme("auto");
-      if (state.hasRunAnalysis) {
+      if (hasCurrentResult()) {
         runAnalysis();
       }
     }
   });
 }
 
+function handleDraftMutation(event) {
+  const target = event.target;
+  if (!(target instanceof Element) || target.closest("[data-persistent='true']")) {
+    return;
+  }
+  const valueWasLimited = enforceDraftValueLimit(target);
+  if (target.matches('[data-field="layer_id"], [data-field="depth"]')) {
+    localizeChangedRow(target);
+  }
+  invalidateAnalysis();
+  if (valueWasLimited) {
+    showAppStatus("states.draftLimit", draftLimitParams(), {
+      code: "draft-limit",
+      tone: "warning",
+    });
+  }
+  persistDraftDebounced();
+}
+
+function handleDraftPaste(event) {
+  const target = event.target;
+  if (
+    !(target instanceof HTMLInputElement) ||
+    target.type !== "text" ||
+    target.closest("[data-persistent='true']")
+  ) {
+    return;
+  }
+  const pastedText = event.clipboardData?.getData("text") ?? "";
+  const selectionStart = target.selectionStart ?? target.value.length;
+  const selectionEnd = target.selectionEnd ?? selectionStart;
+  const projectedLength = target.value.length - (selectionEnd - selectionStart) + pastedText.length;
+  if (projectedLength <= MAX_DRAFT_VALUE_LENGTH) {
+    return;
+  }
+  event.preventDefault();
+  showAppStatus("states.draftLimit", draftLimitParams(), {
+    code: "draft-limit",
+    tone: "warning",
+  });
+}
+
+function handleDraftBeforeInput(event) {
+  const target = event.target;
+  if (
+    !(target instanceof HTMLInputElement) ||
+    target.type !== "text" ||
+    target.closest("[data-persistent='true']") ||
+    typeof event.inputType !== "string" ||
+    !event.inputType.startsWith("insert") ||
+    typeof event.data !== "string"
+  ) {
+    return;
+  }
+  const selectionStart = target.selectionStart ?? target.value.length;
+  const selectionEnd = target.selectionEnd ?? selectionStart;
+  const projectedLength = target.value.length - (selectionEnd - selectionStart) + event.data.length;
+  if (projectedLength <= MAX_DRAFT_VALUE_LENGTH) {
+    return;
+  }
+  event.preventDefault();
+  showAppStatus("states.draftLimit", draftLimitParams(), {
+    code: "draft-limit",
+    tone: "warning",
+  });
+}
+
+function applyDraftValueLimits(root) {
+  root.querySelectorAll('input[type="text"]').forEach((input) => {
+    input.maxLength = MAX_DRAFT_VALUE_LENGTH;
+  });
+}
+
+function enforceDraftValueLimit(target) {
+  if (!("value" in target) || typeof target.value !== "string") {
+    return false;
+  }
+  if (target.value.length <= MAX_DRAFT_VALUE_LENGTH) {
+    return false;
+  }
+  target.value = target.value.slice(0, MAX_DRAFT_VALUE_LENGTH);
+  return true;
+}
+
 function handleLanguageChange(event) {
   setLanguage(event.target.value);
   persistPreferences();
   renderStaticText();
-  if (state.hasRunAnalysis) {
+  refreshAppStatus();
+  if (hasCurrentResult()) {
+    runAnalysis();
+  } else if (state.resultsAreStale) {
+    renderStaleState();
+  } else if (state.hasRunAnalysis) {
     runAnalysis();
   } else {
     renderIdleState();
@@ -119,41 +275,33 @@ function handleLanguageChange(event) {
 }
 
 function handleThemeChange(event) {
-  state.theme = event.target.value;
+  state.theme = VALID_THEMES.has(event.target.value) ? event.target.value : "auto";
+  dom.themeSwitcher.value = state.theme;
   persistPreferences();
   applyTheme(state.theme);
-  if (state.hasRunAnalysis) {
+  if (hasCurrentResult()) {
     runAnalysis();
   }
 }
 
 function restorePreferences() {
-  try {
-    const raw = window.localStorage.getItem(PREF_KEY);
-    if (!raw) {
-      dom.languageSwitcher.value = "ja";
-      dom.themeSwitcher.value = "auto";
-      return;
-    }
-    const prefs = JSON.parse(raw);
-    setLanguage(prefs.language || "ja");
-    state.theme = prefs.theme || "auto";
-  } catch (error) {
-    console.error("Failed to restore preferences", error);
-    setLanguage("ja");
-    state.theme = "auto";
-  }
+  const prefs = readJsonStorage(storageProvider, PREF_KEY);
+  const language = isPlainObject(prefs) && prefs.language === "en" ? "en" : "ja";
+  const theme = isPlainObject(prefs) && VALID_THEMES.has(prefs.theme) ? prefs.theme : "auto";
+  setLanguage(language);
+  state.theme = theme;
   dom.languageSwitcher.value = getLanguage();
   dom.themeSwitcher.value = state.theme;
 }
 
 function persistPreferences() {
-  window.localStorage.setItem(
+  writeJsonStorage(
+    storageProvider,
     PREF_KEY,
-    JSON.stringify({
+    {
       language: getLanguage(),
       theme: state.theme,
-    })
+    }
   );
 }
 
@@ -215,7 +363,7 @@ function renderManual() {
 function renderIdleState() {
   dom.precheckSummary.textContent = t("states.precheckWaiting");
   dom.warningList.innerHTML = `<div class="info-item">${escapeHtml(t("messages.noWarnings"))}</div>`;
-  dom.resultTableBody.innerHTML = `<tr><td colspan="15" class="empty-cell">${escapeHtml(
+  dom.resultTableBody.innerHTML = `<tr><td colspan="17" class="empty-cell">${escapeHtml(
     t("states.resultWaiting")
   )}</td></tr>`;
   dom.aiResponse.textContent = t("states.aiResponseWaiting");
@@ -228,11 +376,127 @@ function renderIdleState() {
   setOutputButtons(false);
 }
 
+function renderStaleState() {
+  const message = t("states.resultsStale");
+  dom.precheckSummary.textContent = message;
+  dom.warningList.innerHTML = `<div class="info-item">${escapeHtml(message)}</div>`;
+  dom.resultTableBody.innerHTML = `<tr><td colspan="17" class="empty-cell">${escapeHtml(
+    message
+  )}</td></tr>`;
+  dom.aiResponse.textContent = message;
+  dom.jsonOutput.textContent = JSON.stringify({ status: "results_stale" }, null, 2);
+  dom.reportOutput.textContent = message;
+  dom.stratigraphyChart.innerHTML = `<p class="empty-state">${escapeHtml(message)}</p>`;
+  dom.nValueChart.innerHTML = `<p class="empty-state">${escapeHtml(message)}</p>`;
+  setOutputButtons(false);
+  showAppStatus("states.analysisStaleAnnouncement", {}, {
+    code: "analysis-stale",
+    tone: "info",
+    preserveDraftIssue: true,
+  });
+}
+
+function hasCurrentResult() {
+  return Boolean(
+    state.latestResult &&
+      state.analysisRevision !== null &&
+      state.analysisRevision === state.inputRevision
+  );
+}
+
+function invalidateAnalysis({ showStale = true } = {}) {
+  const wasStale = state.resultsAreStale;
+  const hadVisibleAnalysis = state.resultsAreStale || state.hasRunAnalysis || hasCurrentResult();
+  state.inputRevision += 1;
+  state.latestResult = null;
+  state.analysisRevision = null;
+  state.hasRunAnalysis = false;
+  state.resultsAreStale = hadVisibleAnalysis;
+  setOutputButtons(false);
+  if (showStale && state.resultsAreStale && !wasStale) {
+    renderStaleState();
+  }
+}
+
+function draftLimitParams() {
+  return {
+    maxRows: MAX_DRAFT_ROWS,
+    maxLength: MAX_DRAFT_VALUE_LENGTH,
+  };
+}
+
+function showAppStatus(
+  key,
+  params = {},
+  { code = "general", tone = "info", preserveDraftIssue = false } = {}
+) {
+  if (preserveDraftIssue && state.appStatus?.code.startsWith("draft-")) {
+    return;
+  }
+  if (
+    state.appStatus?.key === key &&
+    state.appStatus.code === code &&
+    state.appStatus.tone === tone &&
+    JSON.stringify(state.appStatus.params) === JSON.stringify(params)
+  ) {
+    return;
+  }
+  state.appStatus = { key, params, code, tone };
+  refreshAppStatus();
+}
+
+function refreshAppStatus() {
+  if (!state.appStatus) {
+    dom.appStatus.textContent = "";
+    delete dom.appStatus.dataset.tone;
+    return;
+  }
+  dom.appStatus.dataset.tone = state.appStatus.tone;
+  dom.appStatus.textContent = t(state.appStatus.key, state.appStatus.params);
+}
+
+function clearAppStatus() {
+  state.appStatus = null;
+  refreshAppStatus();
+}
+
+function setDraftReplacementAvailable(available) {
+  dom.replaceDraftButton.hidden = !available;
+}
+
+function blockDraftRestore(statusKey = "states.draftRestoreBlocked") {
+  state.draftRestoreBlocked = true;
+  state.draftBlockStatusKey = statusKey;
+  setDraftReplacementAvailable(true);
+  showAppStatus(statusKey, {}, {
+    code: "draft-restore-blocked",
+    tone: "warning",
+  });
+}
+
+function resolveDraftStatusAfterSuccessfulSave() {
+  if (!state.appStatus?.code.startsWith("draft-")) {
+    return;
+  }
+  if (state.resultsAreStale) {
+    showAppStatus("states.analysisStaleAnnouncement", {}, {
+      code: "analysis-stale",
+      tone: "info",
+    });
+  } else {
+    clearAppStatus();
+  }
+}
+
 function initializeTables() {
-  addLayerRow({ layer_id: "L1", soil_name: sampleSoil("sand"), thickness: 1.5, unit_weight: 18.0 });
-  addLayerRow({ layer_id: "L2", soil_name: sampleSoil("sand"), thickness: 2.0, unit_weight: 18.5 });
-  addNValueRow({ depth: 1.0, n: 5 });
-  addNValueRow({ depth: 2.5, n: 8 });
+  replaceLayerRows([
+    { layer_id: "L1", soil_name: sampleSoil("sand"), thickness: 1.5, unit_weight: 18.0 },
+    { layer_id: "L2", soil_name: sampleSoil("sand"), thickness: 2.0, unit_weight: 18.5 },
+  ]);
+  replaceNValueRows([
+    { depth: 1.0, n: 5 },
+    { depth: 2.5, n: 8 },
+  ]);
 }
 
 function applyDefaultFieldValues() {
@@ -244,20 +508,89 @@ function applyDefaultFieldValues() {
   setValue("seasonalConsideration", "unchecked");
 }
 
-function addLayerRow(values = {}) {
-  const fragment = dom.layerRowTemplate.content.cloneNode(true);
-  const row = fragment.querySelector("tr");
-  setRowValues(row, values);
-  localizeLayerRow(row);
+function addLayerRow(values = {}, { invalidate = true, focus = false } = {}) {
+  if (dom.layerTableBody.children.length >= MAX_DRAFT_ROWS) {
+    showAppStatus("states.draftLimit", draftLimitParams(), {
+      code: "draft-limit",
+      tone: "warning",
+    });
+    return null;
+  }
+  const row = createInputRow(dom.layerRowTemplate, values);
   dom.layerTableBody.appendChild(row);
+  localizeLayerRow(row, dom.layerTableBody.children.length);
+  if (invalidate) {
+    invalidateAnalysis();
+    persistDraft();
+  }
+  if (focus) {
+    row.querySelector("[data-field]")?.focus();
+  }
+  return row;
 }
 
-function addNValueRow(values = {}) {
-  const fragment = dom.nValueRowTemplate.content.cloneNode(true);
+function addNValueRow(values = {}, { invalidate = true, focus = false } = {}) {
+  if (dom.nValueTableBody.children.length >= MAX_DRAFT_ROWS) {
+    showAppStatus("states.draftLimit", draftLimitParams(), {
+      code: "draft-limit",
+      tone: "warning",
+    });
+    return null;
+  }
+  const row = createInputRow(dom.nValueRowTemplate, values);
+  dom.nValueTableBody.appendChild(row);
+  localizeNValueRow(row, dom.nValueTableBody.children.length);
+  if (invalidate) {
+    invalidateAnalysis();
+    persistDraft();
+  }
+  if (focus) {
+    row.querySelector("[data-field]")?.focus();
+  }
+  return row;
+}
+
+function createInputRow(template, values) {
+  const fragment = template.content.cloneNode(true);
   const row = fragment.querySelector("tr");
   setRowValues(row, values);
-  localizeNValueRow(row);
-  dom.nValueTableBody.appendChild(row);
+  return row;
+}
+
+function replaceLayerRows(rows) {
+  return replaceInputRows(
+    dom.layerTableBody,
+    dom.layerRowTemplate,
+    rows,
+    localizeLayerRow
+  );
+}
+
+function replaceNValueRows(rows) {
+  return replaceInputRows(
+    dom.nValueTableBody,
+    dom.nValueRowTemplate,
+    rows,
+    localizeNValueRow
+  );
+}
+
+function replaceInputRows(tbody, template, rows, localizeRow) {
+  if (rows.length > MAX_DRAFT_ROWS) {
+    showAppStatus("states.draftLimit", draftLimitParams(), {
+      code: "draft-limit",
+      tone: "warning",
+    });
+    return false;
+  }
+  const fragment = document.createDocumentFragment();
+  rows.forEach((values, index) => {
+    const row = createInputRow(template, values);
+    localizeRow(row, index + 1);
+    fragment.appendChild(row);
+  });
+  tbody.replaceChildren(fragment);
+  return true;
 }
 
 function setRowValues(row, values) {
@@ -270,11 +603,29 @@ function setRowValues(row, values) {
 }
 
 function localizeExistingRows() {
-  dom.layerTableBody.querySelectorAll("tr").forEach((row) => localizeLayerRow(row));
-  dom.nValueTableBody.querySelectorAll("tr").forEach((row) => localizeNValueRow(row));
+  dom.layerTableBody
+    .querySelectorAll("tr")
+    .forEach((row, index) => localizeLayerRow(row, index + 1));
+  dom.nValueTableBody
+    .querySelectorAll("tr")
+    .forEach((row, index) => localizeNValueRow(row, index + 1));
 }
 
-function localizeLayerRow(row) {
+function localizeChangedRow(target) {
+  const row = target.closest("tr");
+  const tbody = row?.closest("tbody");
+  if (!row || !tbody) {
+    return;
+  }
+  const rowNumber = [...tbody.children].indexOf(row) + 1;
+  if (tbody === dom.layerTableBody) {
+    localizeLayerRow(row, rowNumber);
+  } else if (tbody === dom.nValueTableBody) {
+    localizeNValueRow(row, rowNumber);
+  }
+}
+
+function localizeLayerRow(row, rowNumber) {
   const placeholders = {
     layer_id: t("placeholders.layerId"),
     soil_name: t("placeholders.soilName"),
@@ -287,31 +638,69 @@ function localizeLayerRow(row) {
     geological_age: t("placeholders.geologicalAge"),
     note: t("placeholders.rowNote"),
   };
-  row.querySelectorAll("[data-field]").forEach((input) => {
-    const key = input.dataset.field;
-    if (placeholders[key]) {
-      input.setAttribute("placeholder", placeholders[key]);
-    }
-  });
-  row.querySelector("[data-remove-row]").textContent = t("buttons.delete");
-}
-
-function localizeNValueRow(row) {
-  const placeholders = {
-    depth: t("placeholders.depth"),
-    n: t("placeholders.nValue"),
-    note: t("placeholders.rowNote"),
+  const labels = {
+    layer_id: t("table.layerId"),
+    soil_name: t("table.soilName"),
+    thickness: t("table.thickness"),
+    unit_weight: t("table.unitWeight"),
+    fc: t("table.fc"),
+    ip: t("table.ip"),
+    d50: t("table.d50"),
+    d10: t("table.d10"),
+    geological_age: t("table.geologicalAge"),
+    note: t("table.note"),
   };
   row.querySelectorAll("[data-field]").forEach((input) => {
     const key = input.dataset.field;
     if (placeholders[key]) {
       input.setAttribute("placeholder", placeholders[key]);
     }
+    input.setAttribute(
+      "aria-label",
+      t("accessibility.layerField", { field: labels[key] || key, row: rowNumber })
+    );
+  });
+  const removeButton = row.querySelector("[data-remove-row]");
+  const target = row.querySelector('[data-field="layer_id"]')?.value.trim() || String(rowNumber);
+  removeButton.textContent = t("buttons.delete");
+  removeButton.setAttribute(
+    "aria-label",
+    t("accessibility.removeLayer", { target, row: rowNumber })
+  );
+}
+
+function localizeNValueRow(row, rowNumber) {
+  const placeholders = {
+    depth: t("placeholders.depth"),
+    n: t("placeholders.nValue"),
+    note: t("placeholders.rowNote"),
+  };
+  const labels = {
+    depth: t("table.depth"),
+    n: t("table.nValue"),
+    special: t("table.specialValue"),
+    note: t("table.note"),
+  };
+  row.querySelectorAll("[data-field]").forEach((input) => {
+    const key = input.dataset.field;
+    if (placeholders[key]) {
+      input.setAttribute("placeholder", placeholders[key]);
+    }
+    input.setAttribute(
+      "aria-label",
+      t("accessibility.nValueField", { field: labels[key] || key, row: rowNumber })
+    );
   });
   row.querySelectorAll("[data-i18n]").forEach((element) => {
     element.textContent = t(element.dataset.i18n);
   });
-  row.querySelector("[data-remove-row]").textContent = t("buttons.delete");
+  const removeButton = row.querySelector("[data-remove-row]");
+  const target = row.querySelector('[data-field="depth"]')?.value.trim() || String(rowNumber);
+  removeButton.textContent = t("buttons.delete");
+  removeButton.setAttribute(
+    "aria-label",
+    t("accessibility.removeNValue", { target, row: rowNumber })
+  );
 }
 
 function handleRowRemoval(event) {
@@ -323,13 +712,26 @@ function handleRowRemoval(event) {
   if (!tbody) {
     return;
   }
+  const row = trigger.closest("tr");
+  if (!row) {
+    return;
+  }
+  let focusTarget;
   if (tbody.children.length === 1) {
-    tbody.querySelectorAll("[data-field]").forEach((input) => {
+    row.querySelectorAll("[data-field]").forEach((input) => {
       input.value = "";
     });
+    focusTarget = row.querySelector("[data-field]");
   } else {
-    trigger.closest("tr").remove();
+    const adjacentRow = row.nextElementSibling || row.previousElementSibling;
+    focusTarget =
+      adjacentRow?.querySelector("[data-remove-row]") ||
+      adjacentRow?.querySelector("[data-field]");
+    row.remove();
   }
+  localizeExistingRows();
+  focusTarget?.focus();
+  invalidateAnalysis();
   persistDraft();
 }
 
@@ -346,7 +748,7 @@ function collectFormData() {
       observationDate: valueOf("observationDate"),
       seasonalConsideration: valueOf("seasonalConsideration"),
       calculationMethod: valueOf("calculationMethod"),
-      nThreshold: parseOptionalNumber(valueOf("nThreshold")) || DEFAULT_N_THRESHOLD,
+      nThreshold: parseOptionalNumber(valueOf("nThreshold")) ?? DEFAULT_N_THRESHOLD,
       designHorizontalCoefficient: parseOptionalNumber(valueOf("designHorizontalCoefficient")),
       maxAcceleration: parseOptionalNumber(valueOf("maxAcceleration")),
       magnitude: parseOptionalNumber(valueOf("magnitude")),
@@ -373,13 +775,14 @@ function rowsToObjects(tbody) {
 
 function runAnalysis() {
   state.hasRunAnalysis = true;
+  state.resultsAreStale = false;
   const data = collectFormData();
   const validation = validateInput(data);
 
   if (validation.errors.length > 0) {
     renderPrecheck(validation, null);
     renderWarnings(validation.errors, validation.warnings);
-    dom.resultTableBody.innerHTML = `<tr><td colspan="15" class="empty-cell">${escapeHtml(
+    dom.resultTableBody.innerHTML = `<tr><td colspan="17" class="empty-cell">${escapeHtml(
       t("messages.fixErrorsToRender")
     )}</td></tr>`;
     dom.aiResponse.textContent = [
@@ -397,6 +800,13 @@ function runAnalysis() {
     )}</p>`;
     setOutputButtons(false);
     state.latestResult = null;
+    state.analysisRevision = null;
+    showAppStatus("states.analysisErrorAnnouncement", {}, {
+      code: "analysis-error",
+      tone: "warning",
+      preserveDraftIssue: true,
+    });
+    dom.precheckSummary.focus();
     return;
   }
 
@@ -404,16 +814,22 @@ function runAnalysis() {
   const modeled = buildModel(normalized);
   const result = buildOutputs(normalized, modeled, validation.warnings);
   state.latestResult = result;
+  state.analysisRevision = state.inputRevision;
 
   renderPrecheck(validation, result);
   renderWarnings(result.errors, result.warnings);
   renderResultTable(result.model.layers);
-  renderStratigraphy(result.model.layers, result.meta.maxDepth, normalized.project.groundwaterLevel);
+  renderStratigraphy(result.model.layers, result.meta.maxDepth, result.meta.groundwaterLevelUsed);
   renderNValueChart(normalized.nValues, result.meta.maxDepth, normalized.project.nThreshold);
   dom.aiResponse.textContent = result.aiResponse;
   dom.jsonOutput.textContent = result.jsonText;
   dom.reportOutput.textContent = result.reportText;
   setOutputButtons(true);
+  showAppStatus("states.analysisCompleteAnnouncement", {}, {
+    code: "analysis-complete",
+    tone: "info",
+    preserveDraftIssue: true,
+  });
 }
 
 function renderPrecheck(validation, result) {
@@ -483,15 +899,17 @@ function renderResultTable(layers) {
       return `
         <tr>
           <td>${escapeHtml(layer.layer_id)}</td>
-          <td>${layer.top_depth_m.toFixed(2)}</td>
-          <td>${layer.bottom_depth_m.toFixed(2)}</td>
-          <td>${layer.thickness_m.toFixed(2)}</td>
+          <td>${formatModelDepth(layer.top_depth_m, 3)}</td>
+          <td>${formatModelDepth(layer.bottom_depth_m, 3)}</td>
+          <td>${formatModelDepth(layer.center_depth_m, 4)}</td>
+          <td>${formatModelDepth(layer.thickness_m, 3)}</td>
           <td>${escapeHtml(layer.soil_name)}</td>
           <td>${escapeHtml(layer.soil_classification_label)}</td>
           <td>${escapeHtml(layer.saturation_label)}</td>
           <td>${formatMaybeNumber(layer.representative_n)}</td>
           <td>${formatMaybeNumber(layer.min_n)}</td>
           <td>${formatMaybeNumber(layer.total_overburden_kn_m2)}</td>
+          <td>${formatMaybeNumber(layer.pore_pressure_kn_m2)}</td>
           <td>${formatMaybeNumber(layer.effective_overburden_kn_m2)}</td>
           <td>${candidateChip}</td>
           <td><span class="status-chip ${statusClass}">${escapeHtml(
@@ -512,9 +930,10 @@ function renderStratigraphy(layers, maxDepth, groundwaterLevel) {
   const margin = { top: 30, right: 120, bottom: 26, left: 86 };
   const columnWidth = 116;
   const usableHeight = height - margin.top - margin.bottom;
-  const scaleY = (depth) => margin.top + (depth / maxDepth) * usableHeight;
+  const safeMaxDepth = Number.isFinite(maxDepth) && maxDepth > 0 ? maxDepth : 1;
+  const scaleY = (depth) => margin.top + (depth / safeMaxDepth) * usableHeight;
 
-  const depthGuides = Array.from({ length: Math.floor(maxDepth) + 1 }, (_, value) => value)
+  const depthGuides = buildAxisTicks(maxDepth)
     .map((value) => {
       const y = scaleY(value);
       return `
@@ -577,14 +996,28 @@ function renderNValueChart(nValues, maxDepth, threshold) {
   const palette = chartPalette();
   const width = 620;
   const height = 560;
-  const margin = { top: 30, right: 26, bottom: 46, left: 76 };
+  const specialLabels = [
+    ...new Set(nValues.map((entry) => specialValueLabel(entry.special)).filter(Boolean)),
+  ];
+  const specialLegendText =
+    specialLabels.length > 0
+      ? `${t("table.specialValue")}: ${specialLabels.join(" / ")}`
+      : "";
+  const margin = { top: specialLabels.length > 0 ? 54 : 30, right: 26, bottom: 46, left: 76 };
   const usableHeight = height - margin.top - margin.bottom;
   const usableWidth = width - margin.left - margin.right;
-  const maxN = Math.max(30, ...nValues.map((entry) => entry.n || 0), threshold + 5);
-  const scaleX = (value) => margin.left + (value / maxN) * usableWidth;
-  const scaleY = (depth) => margin.top + (depth / maxDepth) * usableHeight;
+  const safeThreshold = Number.isFinite(threshold) ? threshold : DEFAULT_N_THRESHOLD;
+  const maxN = Math.max(
+    30,
+    ...nValues.map((entry) => (Number.isFinite(entry.n) ? entry.n : 0)),
+    safeThreshold + 5
+  );
+  const safeMaxN = Number.isFinite(maxN) && maxN > 0 ? maxN : 1;
+  const safeMaxDepth = Number.isFinite(maxDepth) && maxDepth > 0 ? maxDepth : 1;
+  const scaleX = (value) => margin.left + (value / safeMaxN) * usableWidth;
+  const scaleY = (depth) => margin.top + (depth / safeMaxDepth) * usableHeight;
 
-  const depthGuides = Array.from({ length: Math.floor(maxDepth) + 1 }, (_, value) => value)
+  const depthGuides = buildAxisTicks(maxDepth)
     .map((value) => {
       const y = scaleY(value);
       return `
@@ -596,7 +1029,7 @@ function renderNValueChart(nValues, maxDepth, threshold) {
     })
     .join("");
 
-  const xGuides = Array.from({ length: Math.floor(maxN / 5) + 1 }, (_, value) => value * 5)
+  const xGuides = buildAxisTicks(maxN)
     .map((value) => {
       const x = scaleX(value);
       return `
@@ -611,11 +1044,21 @@ function renderNValueChart(nValues, maxDepth, threshold) {
   const points = nValues.map((entry) => `${scaleX(entry.n)},${scaleY(entry.depth)}`).join(" ");
   const circles = nValues
     .map((entry) => {
-      const fill = entry.n > threshold ? palette.candidateStroke : palette.water;
+      const fill = entry.n > safeThreshold ? palette.candidateStroke : palette.water;
+      const specialLabel = specialValueLabel(entry.special);
+      const x = scaleX(entry.n);
+      const y = scaleY(entry.depth);
+      const pointLabel = `N=${entry.n}${specialLabel ? ` / ${specialLabel}` : ""}`;
+      const marker = specialLabel
+        ? `<rect x="${x - 5}" y="${y - 5}" width="10" height="10" fill="${palette.threshold}" stroke="${palette.text}" stroke-width="1" transform="rotate(45 ${x} ${y})"></rect>`
+        : `<circle cx="${x}" cy="${y}" r="5.5" fill="${fill}"></circle>`;
       return `
         <g>
-          <circle cx="${scaleX(entry.n)}" cy="${scaleY(entry.depth)}" r="5.5" fill="${fill}"></circle>
-          <text x="${scaleX(entry.n) + 8}" y="${scaleY(entry.depth) - 8}" font-size="11" fill="${palette.text}">N=${entry.n}</text>
+          <title>${escapeHtml(pointLabel)}</title>
+          ${marker}
+          <text x="${x + 8}" y="${y - 8}" font-size="11" fill="${palette.text}">${escapeHtml(
+            pointLabel
+          )}</text>
         </g>
       `;
     })
@@ -625,13 +1068,23 @@ function renderNValueChart(nValues, maxDepth, threshold) {
     <svg class="nvalue-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(
       t("sections.nChart")
     )}">
+      <desc>${escapeHtml(
+        specialLegendText ? `${t("sections.nChart")}. ${specialLegendText}` : t("sections.nChart")
+      )}</desc>
       <rect x="0" y="0" width="${width}" height="${height}" rx="24" fill="${palette.bg}"></rect>
       <text x="${margin.left}" y="18" font-size="15" fill="${palette.text}">${escapeHtml(t("sections.nChart"))}</text>
+      ${
+        specialLegendText
+          ? `<text x="${margin.left}" y="38" font-size="10" fill="${palette.muted}">◇ ${escapeHtml(
+              specialLegendText
+            )}</text>`
+          : ""
+      }
       ${depthGuides}
       ${xGuides}
-      <line x1="${scaleX(threshold)}" y1="${margin.top}" x2="${scaleX(threshold)}" y2="${height - margin.bottom}" stroke="${palette.threshold}" stroke-width="3" stroke-dasharray="6 4"></line>
-      <text x="${scaleX(threshold) + 8}" y="${margin.top + 16}" font-size="11" fill="${palette.threshold}">${escapeHtml(
-        t("messages.thresholdLabel", { value: threshold })
+      <line x1="${scaleX(safeThreshold)}" y1="${margin.top}" x2="${scaleX(safeThreshold)}" y2="${height - margin.bottom}" stroke="${palette.threshold}" stroke-width="3" stroke-dasharray="6 4"></line>
+      <text x="${scaleX(safeThreshold) + 8}" y="${margin.top + 16}" font-size="11" fill="${palette.threshold}">${escapeHtml(
+        t("messages.thresholdLabel", { value: safeThreshold })
       )}</text>
       <polyline fill="none" stroke="${palette.water}" stroke-width="2.5" points="${points}"></polyline>
       ${circles}
@@ -640,6 +1093,14 @@ function renderNValueChart(nValues, maxDepth, threshold) {
       )}</text>
     </svg>
   `;
+}
+
+function specialValueLabel(value) {
+  if (!value) {
+    return "";
+  }
+  const key = N_VALUE_SPECIAL_I18N_KEYS[value];
+  return key ? t(key) : String(value);
 }
 
 function chartPalette() {
@@ -658,72 +1119,138 @@ function chartPalette() {
 }
 
 function persistDraft() {
-  window.localStorage.setItem(
-    DRAFT_KEY,
-    JSON.stringify({
-      ...collectPlainFields(),
-      layers: rowsToObjects(dom.layerTableBody),
-      nValues: rowsToObjects(dom.nValueTableBody),
-    })
-  );
+  if (state.draftRestoreBlocked) {
+    showAppStatus(state.draftBlockStatusKey || "states.draftRestoreBlocked", {}, {
+      code: "draft-restore-blocked",
+      tone: "warning",
+    });
+    return false;
+  }
+
+  const draft = collectDraftSnapshot();
+  if (!isValidDraft(draft)) {
+    showAppStatus("states.draftLimit", draftLimitParams(), {
+      code: "draft-limit",
+      tone: "warning",
+    });
+    return false;
+  }
+
+  const saved = writeJsonStorage(storageProvider, DRAFT_KEY, draft);
+  if (!saved) {
+    showAppStatus("states.draftStatus", {}, {
+      code: "draft-save-failed",
+      tone: "warning",
+    });
+    return false;
+  }
+  resolveDraftStatusAfterSuccessfulSave();
+  return true;
+}
+
+function replaceBlockedDraft() {
+  if (!state.draftRestoreBlocked) {
+    setDraftReplacementAvailable(false);
+    return;
+  }
+  const draft = collectDraftSnapshot();
+  const snapshotValid = isValidDraft(draft);
+  const writeSucceeded = snapshotValid
+    ? writeJsonStorage(storageProvider, DRAFT_KEY, draft)
+    : false;
+  const decision = decideDraftReplacement({
+    blocked: state.draftRestoreBlocked,
+    snapshotValid,
+    writeSucceeded,
+  });
+  if (!snapshotValid) {
+    showAppStatus("states.draftLimit", draftLimitParams(), {
+      code: "draft-limit",
+      tone: "warning",
+    });
+    return;
+  }
+  if (decision !== "replaced") {
+    state.draftBlockStatusKey = "states.draftStatus";
+    showAppStatus("states.draftStatus", {}, {
+      code: "draft-save-failed",
+      tone: "warning",
+    });
+    return;
+  }
+  state.draftRestoreBlocked = false;
+  state.draftBlockStatusKey = null;
+  showAppStatus("states.draftReplaced", {}, {
+    code: "replacement-complete",
+    tone: "info",
+  });
+  dom.appStatus.focus();
+  setDraftReplacementAvailable(false);
 }
 
 function restoreDraft() {
-  try {
-    const raw = window.localStorage.getItem(DRAFT_KEY);
-    if (!raw) {
-      return false;
-    }
-    const draft = JSON.parse(raw);
-    applyDefaultFieldValues();
-    Object.entries(draft).forEach(([key, value]) => {
-      const element = document.querySelector(`#${key}`);
-      if (element && typeof value !== "object") {
-        element.value = value ?? "";
-      }
-    });
-    dom.layerTableBody.innerHTML = "";
-    dom.nValueTableBody.innerHTML = "";
-    if (draft.layers?.length) {
-      draft.layers.forEach((layer) => addLayerRow(layer));
-    } else {
-      initializeTables();
-    }
-    if (draft.nValues?.length) {
-      draft.nValues.forEach((entry) => addNValueRow(entry));
-    }
-    return true;
-  } catch (error) {
-    console.error("Failed to restore draft", error);
+  const readResult = readJsonStorageResult(storageProvider, DRAFT_KEY);
+  const decision = decideDraftRestore({
+    readStatus: readResult.status,
+    snapshotValid: readResult.status === "ok" && isValidDraft(readResult.value),
+  });
+  if (decision === "missing") {
     return false;
   }
+  if (decision === "unavailable") {
+    blockDraftRestore("states.draftStatus");
+    return false;
+  }
+  if (decision === "block") {
+    blockDraftRestore();
+    return false;
+  }
+  const draft = readResult.value;
+
+  applyDefaultFieldValues();
+  PLAIN_FIELD_IDS.forEach((key) => {
+    if (Object.hasOwn(draft, key)) {
+      setValue(key, draft[key]);
+    }
+  });
+
+  const layerRows = draft.layers.length > 0 ? draft.layers : [{}];
+  const nValueRows = draft.nValues.length > 0 ? draft.nValues : [{}];
+  replaceLayerRows(layerRows);
+  replaceNValueRows(nValueRows);
+  state.draftRestoreBlocked = false;
+  state.draftBlockStatusKey = null;
+  setDraftReplacementAvailable(false);
+  return true;
+}
+
+function isValidDraft(draft) {
+  return isValidDraftStorage(draft, {
+    plainFieldIds: PLAIN_FIELD_IDS,
+    layerFieldKeys: LAYER_FIELD_KEYS,
+    nValueFieldKeys: N_VALUE_FIELD_KEYS,
+  });
 }
 
 function collectPlainFields() {
-  const ids = [
-    "projectName",
-    "siteName",
-    "boreholeId",
-    "groundElevation",
-    "projectNote",
-    "groundwaterLevel",
-    "waterLevelBasis",
-    "observationDate",
-    "seasonalConsideration",
-    "calculationMethod",
-    "nThreshold",
-    "designHorizontalCoefficient",
-    "maxAcceleration",
-    "magnitude",
-    "regionalFactor",
-    "groundType",
-    "assumptionNote",
-  ];
-  return Object.fromEntries(ids.map((id) => [id, valueOf(id)]));
+  return Object.fromEntries(PLAIN_FIELD_IDS.map((id) => [id, valueOf(id)]));
+}
+
+function collectDraftSnapshot() {
+  return {
+    ...collectPlainFields(),
+    layers: rowsToObjects(dom.layerTableBody),
+    nValues: rowsToObjects(dom.nValueTableBody),
+  };
 }
 
 function clearAllInputs() {
-  window.localStorage.removeItem(DRAFT_KEY);
+  const draftRemoved = removeStorageItem(storageProvider, DRAFT_KEY);
+  state.draftRestoreBlocked = !draftRemoved;
+  state.draftBlockStatusKey = draftRemoved ? null : "states.draftStatus";
+  setDraftReplacementAvailable(!draftRemoved);
+  clearAppStatus();
+  invalidateAnalysis({ showStale: false });
   document.querySelectorAll("input").forEach((input) => {
     if (input.type !== "button") {
       input.value = "";
@@ -738,14 +1265,22 @@ function clearAllInputs() {
   dom.nValueTableBody.innerHTML = "";
   applyDefaultFieldValues();
   initializeTables();
+  state.resultsAreStale = false;
   renderIdleState();
   dom.precheckSummary.textContent = t("messages.clearDone");
-  state.latestResult = null;
-  state.hasRunAnalysis = false;
+  if (!draftRemoved) {
+    showAppStatus("states.draftStatus", {}, {
+      code: "draft-save-failed",
+      tone: "warning",
+    });
+  }
 }
 
 function loadSampleData() {
-  window.localStorage.removeItem(DRAFT_KEY);
+  if (!state.draftRestoreBlocked) {
+    setDraftReplacementAvailable(false);
+    clearAppStatus();
+  }
   const sample = getSampleData();
   Object.entries(sample).forEach(([key, value]) => {
     const element = document.querySelector(`#${key}`);
@@ -753,15 +1288,14 @@ function loadSampleData() {
       element.value = value;
     }
   });
-  dom.layerTableBody.innerHTML = "";
-  sample.layers.forEach((layer) => addLayerRow(layer));
-  dom.nValueTableBody.innerHTML = "";
-  sample.nValues.forEach((entry) => addNValueRow(entry));
+  replaceLayerRows(sample.layers);
+  replaceNValueRows(sample.nValues);
+  invalidateAnalysis();
   persistDraft();
 }
 
 function downloadJson() {
-  if (!state.latestResult) {
+  if (!hasCurrentResult()) {
     return;
   }
   downloadFile(
@@ -772,7 +1306,7 @@ function downloadJson() {
 }
 
 function downloadCsv() {
-  if (!state.latestResult) {
+  if (!hasCurrentResult()) {
     return;
   }
   downloadFile(
@@ -783,7 +1317,7 @@ function downloadCsv() {
 }
 
 async function copyPrompt() {
-  if (!state.latestResult) {
+  if (!hasCurrentResult()) {
     return;
   }
   try {
@@ -804,10 +1338,11 @@ async function copyPrompt() {
 }
 
 function setOutputButtons(enabled) {
-  dom.downloadJsonButton.disabled = !enabled;
-  dom.downloadCsvButton.disabled = !enabled;
-  dom.copyPromptButton.disabled = !enabled;
-  dom.printButton.disabled = !enabled;
+  const outputAvailable = enabled && hasCurrentResult();
+  dom.downloadJsonButton.disabled = !outputAvailable;
+  dom.downloadCsvButton.disabled = !outputAvailable;
+  dom.copyPromptButton.disabled = !outputAvailable;
+  dom.printButton.disabled = !outputAvailable;
 }
 
 function downloadFile(filename, content, mimeType) {

@@ -77,6 +77,19 @@
   box-sizing: border-box;
 }
 
+.visually-hidden {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
 html {
   scroll-behavior: smooth;
 }
@@ -284,6 +297,37 @@ button:focus {
   margin-top: 8px;
 }
 
+.app-status {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  line-height: 1.6;
+}
+
+.app-status:empty {
+  margin-top: 0;
+  padding: 0;
+  border: 0;
+}
+
+.app-status[data-tone="warning"] {
+  border-color: color-mix(in srgb, var(--warning) 22%, transparent);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.app-status:focus {
+  outline: 3px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  outline-offset: 2px;
+}
+
+.draft-replace-button {
+  margin-top: 10px;
+}
+
 button {
   border: 0;
   border-radius: 999px;
@@ -322,6 +366,8 @@ button.primary {
 }
 
 .icon-button {
+  min-width: 44px;
+  min-height: 44px;
   padding: 8px 10px;
   border-radius: 12px;
   font-size: 0.84rem;
@@ -365,7 +411,7 @@ button.primary {
 }
 
 .result-table {
-  min-width: 1540px;
+  min-width: 1720px;
 }
 
 .empty-cell,
@@ -480,6 +526,20 @@ button.primary {
 .manual-card p {
   margin: 0 0 12px;
   color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 @media print {

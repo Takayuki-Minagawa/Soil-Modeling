@@ -31,9 +31,64 @@ export function formatMaybeNumber(value) {
   return Number.isFinite(value) ? String(round(value, 2)) : "-";
 }
 
+export function formatModelDepth(value, maxDecimals = 3) {
+  if (!Number.isFinite(value)) {
+    return "-";
+  }
+  const normalized = Object.is(value, -0) ? 0 : value;
+  const fixed = normalized.toFixed(maxDecimals);
+  if (!fixed.includes(".")) {
+    return fixed;
+  }
+  const [integerPart, decimalPart] = fixed.split(".");
+  const retainedDecimals = decimalPart.replace(/0+$/, "").padEnd(2, "0");
+  return `${integerPart}.${retainedDecimals}`;
+}
+
 export function csvEscape(value) {
-  const text = value === null || value === undefined ? "" : String(value);
+  let text = value === null || value === undefined ? "" : String(value);
+  if (typeof value === "string" && /^[=+\-@\t\r\n]/.test(text)) {
+    text = `'${text}`;
+  }
   return `"${text.replaceAll('"', '""')}"`;
+}
+
+export function buildAxisTicks(maxValue, maxTicks = 11) {
+  if (!Number.isFinite(maxValue) || maxValue <= 0) {
+    return [];
+  }
+
+  const requestedLimit = Number.isFinite(maxTicks) ? Math.floor(maxTicks) : 11;
+  const tickLimit = Math.min(Math.max(requestedLimit, 0), 1000);
+  if (tickLimit === 0) {
+    return [];
+  }
+  if (tickLimit === 1) {
+    return [0];
+  }
+
+  const rawStep = maxValue / (tickLimit - 1);
+  if (!Number.isFinite(rawStep) || rawStep <= 0) {
+    return [0, maxValue];
+  }
+
+  const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+  const normalizedStep = rawStep / magnitude;
+  const multiplier = normalizedStep <= 1 ? 1 : normalizedStep <= 2 ? 2 : normalizedStep <= 5 ? 5 : 10;
+  const step = multiplier * magnitude;
+  if (!Number.isFinite(step) || step <= 0) {
+    return [0, maxValue];
+  }
+
+  const regularTickCount = Math.min(Math.floor(maxValue / step) + 1, tickLimit);
+  const ticks = Array.from({ length: regularTickCount }, (_, index) =>
+    Number((index * step).toPrecision(12))
+  );
+  const lastTick = ticks.at(-1);
+  if (ticks.length < tickLimit && maxValue - lastTick > Math.abs(maxValue) * Number.EPSILON) {
+    ticks.push(maxValue);
+  }
+  return ticks;
 }
 
 export function escapeHtml(value) {
